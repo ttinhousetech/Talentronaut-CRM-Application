@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import dbConnect from '@/lib/db';
 import Lead from '@/models/Lead';
 import Source from '@/models/Source';
@@ -30,21 +32,43 @@ function buildBudgetLeadQuery(sourceIds: string[] = []) {
 
 export async function GET() {
     try {
+        const session = await getServerSession(authOptions);
+
+        if (!session?.user) {
+            return NextResponse.json(
+                { error: 'Unauthorized' },
+                { status: 401 }
+            );
+        }
+
+        if (session.user.role !== 'Admin') {
+            return NextResponse.json(
+                { error: 'Forbidden' },
+                { status: 403 }
+            );
+        }
+
         await dbConnect();
 
-        // Budget leads are written with explicit payload fields. Query those first,
-        // then fall back to the historical taxonomy paths so older records stay visible.
+        // Budget leads are written with explicit payload fields.
+        // Query those first, then fall back to historical taxonomy.
         const directLeads = await Lead.find(buildBudgetLeadQuery())
             .populate('assignedTo', 'name email')
             .populate('source', 'name')
             .sort({ createdAt: -1 });
 
         if (directLeads.length > 0) {
-            return NextResponse.json({ leads: directLeads, total: directLeads.length });
+            return NextResponse.json({
+                leads: directLeads,
+                total: directLeads.length,
+            });
         }
 
-        // Fallback for any older leads that may only exist through taxonomy.
-        const domains = await Domain.find({ name: { $in: BUDGET_DOMAIN_NAMES } }).select('_id');
+        // Fallback for older leads that may only exist through taxonomy.
+        const domains = await Domain.find({
+            name: { $in: BUDGET_DOMAIN_NAMES },
+        }).select('_id');
+
         if (domains.length === 0) {
             return NextResponse.json({ leads: [], total: 0 });
         }
@@ -53,6 +77,7 @@ export async function GET() {
             domain: { $in: domains.map((domain) => domain._id) },
             name: { $in: BUDGET_SUBDOMAIN_NAMES },
         }).select('_id');
+
         if (subdomains.length === 0) {
             return NextResponse.json({ leads: [], total: 0 });
         }
@@ -61,6 +86,7 @@ export async function GET() {
             subdomain: { $in: subdomains.map((s) => s._id) },
             name: { $in: BUDGET_CAMPAIGN_NAMES },
         }).select('_id');
+
         if (campaigns.length === 0) {
             return NextResponse.json({ leads: [], total: 0 });
         }
@@ -70,16 +96,26 @@ export async function GET() {
             name: { $in: BUDGET_SOURCE_NAMES },
         }).select('_id');
 
-        const query = buildBudgetLeadQuery(sources.map((source) => source._id.toString()));
+        const query = buildBudgetLeadQuery(
+            sources.map((source) => source._id.toString())
+        );
 
         const leads = await Lead.find(query)
             .populate('assignedTo', 'name email')
             .populate('source', 'name')
             .sort({ createdAt: -1 });
 
-        return NextResponse.json({ leads, total: leads.length });
+        return NextResponse.json({
+            leads,
+            total: leads.length,
+        });
+
     } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to fetch budget app leads';
-        return NextResponse.json({ error: message }, { status: 500 });
+        console.error('Failed to fetch budget app leads:', error);
+
+        return NextResponse.json(
+            { error: 'Failed to fetch budget app leads' },
+            { status: 500 }
+        );
     }
 }

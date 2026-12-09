@@ -6,7 +6,7 @@ export interface IUser extends Document {
     phone?: string;
     domain?: string;
     joinDate?: Date;
-    role: string; // 'Admin' | 'Sales Person' | 'Sales Team' etc.
+    role: string;
     accessCode: string;
     status: string;
     createdAt: Date;
@@ -42,12 +42,11 @@ const UserSchema = new Schema(
         role: {
             type: String,
             required: true,
-            // Enum removed to compatibility with Workspace roles. 
-            // We will handle mapping in the auth logic.
         },
         accessCode: {
             type: String,
             required: true,
+            select: false,
         },
         status: {
             type: String,

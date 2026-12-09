@@ -1,53 +1,69 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import dbConnect from '@/lib/db';
 import User from '@/models/User';
 
-const DEFAULT_SHARED_SECRET = 'talentronaut-tool-auth-dev';
+const ALLOWED_ROLES = [
+    'Admin',
+    'Sales Person',
+    'Lead',
+    'Member',
+];
 
-function getWorkspaceAuthBaseUrl() {
-    return process.env.WORKSPACE_AUTH_URL || 'http://localhost:3000';
-}
+const MEETING_HOST_ROLES = [
+    'Admin',
+    'Lead',
+];
 
-function getSharedSecret() {
-    return process.env.TOOL_AUTH_SHARED_SECRET || DEFAULT_SHARED_SECRET;
-}
-
-export async function GET(req: Request) {
+export async function GET() {
     try {
-        const { searchParams } = new URL(req.url);
-        const toolId = searchParams.get('toolId');
+        const session = await getServerSession(authOptions);
 
-        if (toolId === 'crm') {
-            const response = await fetch(
-                `${getWorkspaceAuthBaseUrl().replace(/\/$/, '')}/api/tools/accessible-users?toolId=crm`,
-                {
-                    method: 'GET',
-                    headers: {
-                        'X-Tool-Auth-Secret': getSharedSecret(),
-                    },
-                    cache: 'no-store',
-                }
+        if (!session?.user) {
+            return NextResponse.json(
+                { error: 'Unauthorized' },
+                { status: 401 }
             );
+        }
 
-            const data = await response.json().catch(() => null);
+        const role = session.user.role;
 
-            if (!response.ok || !data?.success) {
-                return NextResponse.json(
-                    { error: data?.error || 'Failed to fetch CRM-accessible users' },
-                    { status: response.status || 502 }
-                );
-            }
-
-            return NextResponse.json({ users: data.users || [] });
+        if (!role || !ALLOWED_ROLES.includes(role)) {
+            return NextResponse.json(
+                { error: 'Forbidden' },
+                { status: 403 }
+            );
         }
 
         await dbConnect();
-        const users = await User.find({
-            status: { $ne: 'Inactive' },
-        }, 'name email role').sort({ name: 1 });
+
+        const isAdmin = role === 'Admin';
+
+        const users = await User.find(
+            {
+                status: 'Active',
+                role: {
+                    $in: isAdmin
+                        ? ALLOWED_ROLES
+                        : MEETING_HOST_ROLES,
+                },
+            },
+            isAdmin
+                ? '_id name email role'
+                : '_id name role'
+        )
+            .sort({ name: 1 })
+            .lean();
+
         return NextResponse.json({ users });
+
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Failed to fetch users';
-        return NextResponse.json({ error: message }, { status: 500 });
+        console.error('Failed to fetch CRM users:', error);
+
+        return NextResponse.json(
+            { error: 'Failed to fetch users' },
+            { status: 500 }
+        );
     }
 }
