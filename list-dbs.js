@@ -1,6 +1,11 @@
 const mongoose = require('mongoose');
 
-const MONGODB_URI = 'mongodb+srv://ttinhousetech_db_user:ttinhousepass@tt-inhouse-project.2gxxatk.mongodb.net/?appName=TT-inhouse-project';
+const MONGODB_URI = process.env.MONGODB_URI;
+
+if (!MONGODB_URI) {
+    console.error('Set MONGODB_URI before running this script.');
+    process.exit(1);
+}
 
 async function listDatabases() {
     try {

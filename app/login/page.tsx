@@ -34,17 +34,20 @@ export default function LoginPage() {
             });
 
             if (result?.error) {
-                setError(result.error === 'CredentialsSignin' ? 'Invalid access code or CRM access denied. Please try again.' : result.error);
+                setError(
+                    result.error === 'CredentialsSignin'
+                        ? 'Invalid access code or CRM access denied. Please try again.'
+                        : result.error
+                );
             } else if (result?.ok) {
-                // Immediately fetch the session to get the role — don't rely on useEffect
                 const { getSession } = await import('next-auth/react');
                 const session = await getSession();
+
                 if (session?.user?.role === 'Admin') {
                     window.location.href = '/admin';
                 } else if (['Sales Person', 'Lead', 'Member'].includes(session?.user?.role as string)) {
                     window.location.href = '/sales';
                 } else {
-                    // Fallback: refresh and let useEffect handle it
                     router.refresh();
                 }
             }
@@ -79,13 +82,17 @@ export default function LoginPage() {
                 <div className="flex items-center gap-4">
                     <div className="flex -space-x-4">
                         {[1, 2, 3, 4].map((i) => (
-                            <div key={i} className={`h-10 w-10 rounded-full border-2 border-primary bg-white/20 flex items-center justify-center text-xs backdrop-blur-md`}>
-                                {/* Placeholder for avatars */}
+                            <div
+                                key={i}
+                                className="h-10 w-10 rounded-full border-2 border-primary bg-white/20 flex items-center justify-center text-xs backdrop-blur-md"
+                            >
                                 {String.fromCharCode(64 + i)}
                             </div>
                         ))}
                     </div>
-                    <p className="text-sm font-medium">Trusted by 10,000+ teams worldwide</p>
+                    <p className="text-sm font-medium">
+                        Trusted by 10,000+ teams worldwide
+                    </p>
                 </div>
             </div>
 
@@ -109,21 +116,26 @@ export default function LoginPage() {
                             >
                                 Access Code
                             </label>
+
                             <div className="relative">
                                 <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
                                     <Key className="h-5 w-5 text-gray-400" />
                                 </div>
+
                                 <input
                                     id="access-token"
                                     name="accessToken"
-                                    type="text"
-                                    autoComplete="off"
+                                    type="password"
+                                    autoComplete="current-password"
+                                    autoCapitalize="none"
+                                    autoCorrect="off"
+                                    spellCheck={false}
                                     required
                                     className="block w-full rounded-lg border border-border bg-secondary py-3 pl-10 pr-3 text-foreground placeholder:text-gray-400 focus:border-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary sm:text-sm"
                                     placeholder="ENTER CODE"
-                                value={token}
-                                onChange={(e) => setToken(e.target.value.toUpperCase().replace(/\s/g, ''))}
-                            />
+                                    value={token}
+                                    onChange={(e) => setToken(e.target.value)}
+                                />
                             </div>
                         </div>
 

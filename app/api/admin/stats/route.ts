@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import dbConnect from '@/lib/db';
 import Lead from '@/models/Lead';
 import Source from '@/models/Source';
@@ -7,6 +9,22 @@ import { startOfDay, subDays, format } from 'date-fns';
 
 export async function GET(request: Request) {
     try {
+        const session = await getServerSession(authOptions);
+
+        if (!session?.user) {
+            return NextResponse.json(
+                { error: 'Unauthorized' },
+                { status: 401 }
+            );
+        }
+
+        if (session.user.role !== 'Admin') {
+            return NextResponse.json(
+                { error: 'Forbidden' },
+                { status: 403 }
+            );
+        }
+
         const { searchParams } = new URL(request.url);
         const days = parseInt(searchParams.get('days') || '7');
 
@@ -14,7 +32,9 @@ export async function GET(request: Request) {
 
         // 1. Global Stats
         const totalLeads = await Lead.countDocuments();
-        const wonLeads = await Lead.countDocuments({ status: 'Won' });
+        const wonLeads = await Lead.countDocuments({
+            status: 'Won'
+        });
 
         const conversionRate = totalLeads > 0
             ? (wonLeads / totalLeads) * 100
@@ -22,16 +42,33 @@ export async function GET(request: Request) {
 
         const revenuePipeline = await Lead.aggregate([
             { $match: { status: 'Won' } },
-            { $group: { _id: null, total: { $sum: '$value' } } }
+            {
+                $group: {
+                    _id: null,
+                    total: { $sum: '$value' }
+                }
+            }
         ]);
 
         // 2. Lead Volume (Dynamic range)
-        const rangeStartDate = startOfDay(subDays(new Date(), days));
+        const rangeStartDate = startOfDay(
+            subDays(new Date(), days)
+        );
+
         const dailyVolume = await Lead.aggregate([
-            { $match: { createdAt: { $gte: rangeStartDate } } },
+            {
+                $match: {
+                    createdAt: { $gte: rangeStartDate }
+                }
+            },
             {
                 $group: {
-                    _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+                    _id: {
+                        $dateToString: {
+                            format: "%Y-%m-%d",
+                            date: "$createdAt"
+                        }
+                    },
                     count: { $sum: 1 }
                 }
             },
@@ -39,10 +76,18 @@ export async function GET(request: Request) {
         ]);
 
         const chartData = Array.from({ length: days }).map((_, i) => {
-            const date = format(subDays(new Date(), (days - 1) - i), 'yyyy-MM-dd');
+            const date = format(
+                subDays(new Date(), (days - 1) - i),
+                'yyyy-MM-dd'
+            );
+
             const dayData = dailyVolume.find(d => d._id === date);
+
             return {
-                date: format(subDays(new Date(), (days - 1) - i), days > 10 ? 'MMM dd' : 'MMM dd'),
+                date: format(
+                    subDays(new Date(), (days - 1) - i),
+                    days > 10 ? 'MMM dd' : 'MMM dd'
+                ),
                 leads: dayData ? dayData.count : 0
             };
         });
@@ -68,7 +113,11 @@ export async function GET(request: Request) {
 
         // 4. Team Performance
         const teamPerformance = await Lead.aggregate([
-            { $match: { assignedTo: { $exists: true } } },
+            {
+                $match: {
+                    assignedTo: { $exists: true }
+                }
+            },
             {
                 $lookup: {
                     from: 'users',
@@ -83,10 +132,27 @@ export async function GET(request: Request) {
                     _id: '$userInfo._id',
                     name: { $first: '$userInfo.name' },
                     activeLeads: {
-                        $sum: { $cond: [{ $in: ['$status', ['New', 'Contacted', 'Qualified']] }, 1, 0] }
+                        $sum: {
+                            $cond: [
+                                {
+                                    $in: [
+                                        '$status',
+                                        ['New', 'Contacted', 'Qualified']
+                                    ]
+                                },
+                                1,
+                                0
+                            ]
+                        }
                     },
                     wonLeads: {
-                        $sum: { $cond: [{ $eq: ['$status', 'Won'] }, 1, 0] }
+                        $sum: {
+                            $cond: [
+                                { $eq: ['$status', 'Won'] },
+                                1,
+                                0
+                            ]
+                        }
                     },
                     total: { $sum: 1 }
                 }
@@ -98,7 +164,17 @@ export async function GET(request: Request) {
                     closureRate: {
                         $cond: [
                             { $gt: ['$total', 0] },
-                            { $multiply: [{ $divide: ['$wonLeads', '$total'] }, 100] },
+                            {
+                                $multiply: [
+                                    {
+                                        $divide: [
+                                            '$wonLeads',
+                                            '$total'
+                                        ]
+                                    },
+                                    100
+                                ]
+                            },
                             0
                         ]
                     }
@@ -118,8 +194,12 @@ export async function GET(request: Request) {
             teamPerformance
         });
 
-    } catch (error: any) {
+    } catch (error) {
         console.error('Stats aggregation error:', error);
-        return NextResponse.json({ error: error.message }, { status: 500 });
+
+        return NextResponse.json(
+            { error: 'Failed to fetch dashboard statistics' },
+            { status: 500 }
+        );
     }
 }

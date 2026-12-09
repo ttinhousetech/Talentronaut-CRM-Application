@@ -1,99 +1,126 @@
 import { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
+import bcrypt from 'bcryptjs';
+import dbConnect from '@/lib/db';
+import User from '@/models/User';
 
-const DEFAULT_SHARED_SECRET = 'talentronaut-tool-auth-dev';
-
-function getWorkspaceAuthBaseUrl() {
-    return process.env.WORKSPACE_AUTH_URL || 'http://localhost:3000';
-}
-
-function getSharedSecret() {
-    return process.env.TOOL_AUTH_SHARED_SECRET || DEFAULT_SHARED_SECRET;
-}
+const ALLOWED_ROLES = [
+    'Admin',
+    'Sales Person',
+    'Lead',
+    'Member',
+];
 
 export const authOptions: NextAuthOptions = {
     providers: [
         CredentialsProvider({
             name: 'Credentials',
             credentials: {
-                accessCode: { label: 'Access Code', type: 'password' },
+                accessCode: {
+                    label: 'Access Code',
+                    type: 'password',
+                },
             },
+
             async authorize(credentials) {
-                if (!credentials?.accessCode) {
-                    throw new Error('Please provide your access code');
+                const accessCode = credentials?.accessCode;
+
+                if (
+                    !accessCode ||
+                    typeof accessCode !== 'string' ||
+                    !accessCode.trim() ||
+                    Buffer.byteLength(accessCode, 'utf8') > 72
+                ) {
+                    throw new Error('Please provide a valid access code');
                 }
 
-                const response = await fetch(`${getWorkspaceAuthBaseUrl().replace(/\/$/, '')}/api/tools/authorize`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Tool-Auth-Secret': getSharedSecret(),
-                    },
-                    body: JSON.stringify({
-                        accessCode: credentials.accessCode,
-                        toolId: 'crm',
-                    }),
-                    cache: 'no-store',
-                });
+                await dbConnect();
 
-                let data: unknown = null;
-                try {
-                    data = await response.json();
-                } catch {
-                    data = null;
+                const users = await User.find({
+                    status: 'Active',
+                    role: { $in: ALLOWED_ROLES },
+                })
+                    .select('name email role status +accessCode')
+                    .lean();
+
+                let matchedUser: (typeof users)[number] | null = null;
+
+                for (const user of users) {
+                    if (
+                        typeof user.accessCode !== 'string' ||
+                        !/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(
+                            user.accessCode
+                        )
+                    ) {
+                        continue;
+                    }
+
+                    const isValid = await bcrypt.compare(
+                        accessCode,
+                        user.accessCode
+                    );
+
+                    if (isValid) {
+                        if (matchedUser) {
+                            throw new Error(
+                                'Unable to authenticate. Please contact an admin.'
+                            );
+                        }
+
+                        matchedUser = user;
+                    }
                 }
 
-                const authData = data as {
-                    success?: boolean;
-                    allowed?: boolean;
-                    user?: {
-                        id: string;
-                        name: string;
-                        email: string;
-                        role: string;
-                        profilePicture?: string;
-                    };
-                    error?: string;
-                } | null;
-
-                if (!response.ok || !authData?.success || !authData?.allowed || !authData?.user) {
-                    throw new Error(authData?.error || 'Unauthorized: You do not have access to the CRM. Please contact an admin.');
+                if (!matchedUser) {
+                    throw new Error(
+                        'Invalid access code or inactive account.'
+                    );
                 }
+
+                const userId = String(matchedUser._id);
 
                 return {
-                    id: authData.user.id,
-                    name: authData.user.name,
-                    email: authData.user.email,
-                    role: authData.user.role,
-                    workspaceUserId: authData.user.id,
-                    image: authData.user.profilePicture || undefined,
+                    id: userId,
+                    name: matchedUser.name,
+                    email: matchedUser.email,
+                    role: matchedUser.role,
+                    workspaceUserId: userId,
                 };
             },
         }),
     ],
+
     callbacks: {
         async jwt({ token, user }) {
             if (user) {
                 token.role = user.role;
                 token.id = user.id;
-                token.workspaceUserId = user.workspaceUserId || user.id;
+                token.workspaceUserId =
+                    user.workspaceUserId || user.id;
             }
+
             return token;
         },
+
         async session({ session, token }) {
             if (session?.user) {
                 session.user.role = token.role as string;
                 (session.user as any).id = token.id as string;
-                session.user.workspaceUserId = token.workspaceUserId as string;
+                session.user.workspaceUserId =
+                    token.workspaceUserId as string;
             }
+
             return session;
         },
     },
+
     pages: {
         signIn: '/login',
     },
+
     session: {
         strategy: 'jwt',
     },
+
     secret: process.env.NEXTAUTH_SECRET,
 };
